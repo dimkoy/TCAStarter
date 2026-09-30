@@ -1,0 +1,9 @@
+.DS_Store
+xcuserdata/
+DerivedData/
+*.xcresult
+.build/
+.swiftpm/
+
+# SPM CLI resolution of the local package; the workspace one is the source of truth.
+AppPackage/Package.resolved
