@@ -1,181 +1,191 @@
-# TCAStarter — стартовый шаблон приложения на TCA
+# TCAStarter — a starter template for TCA apps
 
-Основа для нового iOS-приложения на [The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture).
-В нём собраны решения, до которых дошли на большом боевом проекте: навигация по
-табам, делегаты, тосты, сеть, диплинки, тесты и грабли тулчейна.
+**English** · [Русский](README.ru.md)
 
-Демо-контент — посты с [dummyjson.com](https://dummyjson.com): лента с пагинацией,
-поиск, экран тега, деталка с удалением, настройки. Это пример, его нужно заменить
-своими фичами, а инфраструктуру оставить.
+A foundation for a new iOS app built with [The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture).
+It collects solutions worked out on a large production app: tab navigation,
+delegates, toasts, networking, deep links, tests and toolchain pitfalls.
 
-**Открывать `TCAStarter.xcworkspace`**, не `.xcodeproj`.
+The demo content is posts from [dummyjson.com](https://dummyjson.com): a paginated
+feed, search, a tag screen, a post detail with delete, and settings. It's an
+example — replace it with your own features and keep the infrastructure.
+
+**Open `TCAStarter.xcworkspace`**, not the `.xcodeproj`.
 
 | | |
 |---|---|
-| iOS | 18.0+ (нативный Observation: `@Bindable`, без `WithPerceptionTracking`). Как опуститься до iOS 16 — [ниже](#поддержка-ios-16-и-17) |
+| iOS | 18.0+ (native Observation: `@Bindable`, no `WithPerceptionTracking`). Going down to iOS 16 — [see below](#supporting-ios-16-and-17) |
 | Xcode | 27 (Swift 6, strict concurrency) |
-| TCA | 1.26.2 + трейт `ComposableArchitecture2Deprecations` |
-| Тесты | Swift Testing + `TestStore`, 57 тестов (73 прогона) |
+| TCA | 1.26.2 + the `ComposableArchitecture2Deprecations` trait |
+| Tests | Swift Testing + `TestStore`, 57 tests (73 runs) |
 
-## Структура
+## Structure
 
 ```
-TCAStarter.xcworkspace          ← открывать это
-TCAStarter.xcodeproj            ← тонкий app-таргет: точка входа, ассеты, Info.plist
-TCAStarter/TCAStarterApp.swift  ← WindowGroup { AppRootView() } и больше ничего
-Info.plist                      ← URL-схема `tcastarter` (мёрджится с генерируемым plist)
-AppPackage/                     ← весь код приложения
+TCAStarter.xcworkspace          ← open this
+TCAStarter.xcodeproj            ← thin app target: entry point, assets, Info.plist
+TCAStarter/TCAStarterApp.swift  ← WindowGroup { AppRootView() } and nothing else
+Info.plist                      ← the `tcastarter` URL scheme (merged with the generated plist)
+AppPackage/                     ← all of the app's code
   Sources/
-    Models/          доменные модели (Codable, Equatable, Sendable)
-    APIClient/       HTTP-ядро, Endpoint, APIError, DataContainer, live/mock-клиент
-    Core/            общая инфраструктура: тосты, хаптика, аналитика, ключи @Shared
-    DesignSystem/    SwiftUI-компоненты без TCA (тост, лоадеры, пустые состояния, чипы)
-    PostsFeature/    пример: лента с пагинацией + деталка с удалением
-    SearchFeature/   пример: поиск с debounce
-    SettingsFeature/ пример: настройки на @Shared(.appStorage)
-    AppFeature/      корень: табы, стеки, AppPath, тост-канал, диплинки
+    Models/          domain models (Codable, Equatable, Sendable)
+    APIClient/       HTTP core, Endpoint, APIError, DataContainer, live/mock client
+    Core/            shared infrastructure: toasts, haptics, analytics, @Shared keys
+    DesignSystem/    SwiftUI components without TCA (toast, loaders, empty states, chips)
+    PostsFeature/    example: paginated feed + detail with delete
+    SearchFeature/   example: debounced search
+    SettingsFeature/ example: settings on @Shared(.appStorage)
+    AppFeature/      root: tabs, stacks, AppPath, toast channel, deep links
   Tests/AppPackageTests/
-TestCases/                      ← ручные/агентные UI-кейсы
+TestCases/                      ← manual/agent UI test cases
 ```
 
-Граф модулей: `Models ← APIClient ← Core ← {фичи} ← AppFeature ← app`.
-`DesignSystem` ни от чего не зависит. Новые файлы подхватываются сами: pbxproj
-трогать не нужно.
+Module graph: `Models ← APIClient ← Core ← {features} ← AppFeature ← app`.
+`DesignSystem` depends on nothing. New files are picked up automatically — no
+need to touch the pbxproj.
 
-## Как устроено
+## How it works
 
-### Навигация (AppFeature)
-- У каждого таба свой `StackState<AppPath.State>`. `AppPath` один на все табы:
-  экран открывается одинаково, откуда бы его ни позвали.
-- Фичи **не навигируют сами**. Они шлют делегат (`.delegate(.openPost(post))`), а
-  `AppFeature` сам пушит экран (`state.push`) в стек **активного** таба.
-- Родитель меняет стейт детей напрямую (`state.push`, `State.removePost(id:)`), а
-  не шлёт им действия. Действие ребёнку нужно, только если тот должен запустить
-  свой эффект.
-- Делегаты экранов из стеков обрабатываются **одним** блоком «Features Delegates»
-  через `action.pathElementAction`, без копий под каждый таб. Отдельный кейс под
-  конкретный таб нужен, только если поведение зависит от стека.
-- Экран закрывает себя сам через `@Dependency(\.dismiss)`.
-- Повторный тап по активному табу возвращает его стек к корню.
-- `state[path: tab]` — единственное место, где перечислены все стеки.
+### Navigation (AppFeature)
+- Every tab has its own `StackState<AppPath.State>`. There is one `AppPath` for
+  all tabs: a screen opens the same way wherever it's opened from.
+- Features **don't navigate themselves**. They send a delegate
+  (`.delegate(.openPost(post))`), and `AppFeature` pushes the screen
+  (`state.push`) onto the **active** tab's stack. The same screen is never pushed
+  on top of itself.
+- The parent changes children's state directly (`state.push`,
+  `State.removePost(id:)`) instead of sending them actions. A child action is
+  needed only when the child must run an effect of its own.
+- Delegates of stack screens are handled by **one** "Features Delegates" block via
+  `action.pathElementAction`, with no per-tab copies. A per-tab case is needed
+  only when behavior depends on the stack.
+- A screen closes itself via `@Dependency(\.dismiss)`.
+- Tapping the active tab again pops its stack to the root.
+- `state[path: tab]` is the only place that lists all stacks.
 
-### Тосты
-Ни одна фича не рисует свой попап. Фича шлёт `.delegate(.showToast(ToastMessage))`,
-промежуточные фичи проксируют его вверх, `AppFeature` показывает оверлей. На
-success срабатывает хаптика (если не выключена в настройках), тост скрывается сам,
-а новый тост перезапускает таймер. Общая ошибка задаётся только через
-`ToastMessage.genericError` или `ToastMessage(apiError)`.
+### Toasts
+No feature draws its own popup. A feature sends
+`.delegate(.showToast(ToastMessage))`, intermediate features forward it up, and
+`AppFeature` shows the overlay. Success toasts trigger haptics (unless disabled in
+settings), toasts hide themselves, and a new toast restarts the timer. The generic
+error is expressed only via `ToastMessage.genericError` or `ToastMessage(apiError)`.
 
-### Сеть (APIClient)
-- `@DependencyClient struct APIClient`: один метод на эндпоинт, сигнатуры в доменных
-  типах. Ошибка всегда `APIError`.
-- Эндпоинты без нужного тела ответа (`DELETE` → `204`) идут через
-  `Transport.send(_:)` без декодирования: пустое тело — не ошибка.
-- Эндпоинты — `static func` в `extension Endpoint`. Гигантского `enum Api` нет.
-- Токены, заголовки, ретраи и таймауты живут в `Transport` (live), а не в фичах
-  и не в редьюсерах.
-- `decodeResponse` — чистая функция, её тестируют на фикстурах.
-- `APIClient.mock()` — офлайн-клиент для превью. Launch-аргумент `-UseMockAPI`
-  включает его в приложении (он есть в схеме, выключен).
-- Для ответов вида `{"data": T}` используйте `DataContainer<T>`, а не свой envelope.
-- Данные из сети кладите в `IdentifiedArray(fromAPI:)` и `appendPage`: дубликаты
-  не роняют приложение.
+### Networking (APIClient)
+- `@DependencyClient struct APIClient`: one method per endpoint, signatures in
+  domain types. Errors are always `APIError`.
+- Endpoints whose response body isn't needed (`DELETE` → `204`) go through
+  `Transport.send(_:)` without decoding: an empty body isn't an error.
+- Endpoints are `static func`s in `extension Endpoint` — no giant `enum Api`.
+- Tokens, headers, retries and timeouts live in `Transport` (live), not in
+  features or reducers.
+- `decodeResponse` is a pure function, tested against fixtures.
+- `APIClient.mock()` is an offline client for previews. The `-UseMockAPI` launch
+  argument enables it in the app (it's in the scheme, disabled).
+- For `{"data": T}` responses use `DataContainer<T>`, not a custom envelope.
+- Put network data into `IdentifiedArray(fromAPI:)` and `appendPage`: duplicates
+  don't crash the app.
 
-### Диплинки
-`DeeplinkRoute` — чистый парсер с тремя исходами: маршрут / `.unsupported` / `nil`.
-Он понимает `tcastarter://…`, `https://example.com/…` (allowlist хостов) и
-относительный путь `/posts/5`. Маршрут-таб переключает таб и сбрасывает его стек,
-контентный маршрут пушит экран в текущий таб. Для проверки на симуляторе:
-`xcrun simctl openurl booted "tcastarter://posts/5"`.
+### Deep links
+`DeeplinkRoute` is a pure parser with three outcomes: a route / `.unsupported` /
+`nil`. It understands `tcastarter://…`, `https://example.com/…` (host allowlist)
+and the relative path `/posts/5`. A tab route switches the tab and pops its stack
+to the root; a content route pushes the screen onto the current tab. To try it on
+the simulator: `xcrun simctl openurl booted "tcastarter://posts/5"`.
 
-### Состояние между фичами
-Все ключи `@Shared` лежат в `Core/SharedKeys.swift`. `.appStorage` — для маленьких
-персистентных значений, `.inMemory` — для сессии (как enum состояния, а не опционал).
+### State shared between features
+All `@Shared` keys live in `Core/SharedKeys.swift`. `.appStorage` is for small
+persistent values, `.inMemory` for the session (as a state enum, not an optional).
 
-## Начать новое приложение из шаблона
+## Starting a new app from the template
 
-1. Скопируйте репозиторий и переименуйте проект/таргет в Xcode (или оставьте
-   `TCAStarter` как имя таргета). Поменяйте `PRODUCT_BUNDLE_IDENTIFIER` и
+1. Copy the repository and rename the project/target in Xcode (or keep
+   `TCAStarter` as the target name). Change `PRODUCT_BUNDLE_IDENTIFIER` and
    `DEVELOPMENT_TEAM`.
-2. Замените схему диплинков: `Info.plist` → `CFBundleURLSchemes` и
+2. Replace the deep link scheme: `Info.plist` → `CFBundleURLSchemes` and
    `DeeplinkRoute.scheme` / `DeeplinkRoute.hosts`.
-3. Укажите свой бэкенд: `APIConfiguration.production` и `ErrorBody` в `HTTP.swift`.
-4. Удалите демо-фичи (`PostsFeature`, `SearchFeature`, модель `Post`), когда
-   появятся свои. Инфраструктура (`AppFeature`, `Core`, `APIClient`,
-   `DesignSystem`, `BaseSuite`) остаётся.
-5. Версия приложения задаётся **один раз** на уровне проекта
-   (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`), таргеты её наследуют.
+3. Point it at your backend: `APIConfiguration.production` and `ErrorBody` in
+   `HTTP.swift`.
+4. Remove the demo features (`PostsFeature`, `SearchFeature`, the `Post` model)
+   once you have your own. The infrastructure (`AppFeature`, `Core`, `APIClient`,
+   `DesignSystem`, `BaseSuite`) stays.
+5. The app version is set **once** at the project level (`MARKETING_VERSION`,
+   `CURRENT_PROJECT_VERSION`); targets inherit it.
 
-### Новая фича: чек-лист
-1. Модуль `Sources/XxxFeature/` и запись `.target` в `Package.swift` (плюс
-   зависимость у `AppFeature` и у тестов).
-2. `@Reducer public struct Xxx: Sendable` с `@ObservableState State: Equatable`,
-   `Action` с `@CasePathable enum Delegate`, `public init() {}`.
-3. Навигацию и тосты фича отдаёт наружу делегатами. Закрывается сама через `dismiss`.
-4. Если экран пушится в стек, добавьте кейс в `AppPath`, ветку в `AppPathView` и
-   обработку делегатов в блоке «Features Delegates».
-5. Тесты: `extension BaseSuite { @MainActor @Suite struct XxxTests { … } }`.
-6. UI-кейсы: `TestCases/xxx.md`.
+### New feature checklist
+1. A `Sources/XxxFeature/` module and a `.target` entry in `Package.swift` (plus a
+   dependency from `AppFeature`).
+2. `@Reducer public struct Xxx: Sendable` with an `@ObservableState State: Equatable`,
+   an `Action` with a `@CasePathable enum Delegate`, and `public init() {}`.
+3. The feature hands navigation and toasts out via delegates and closes itself via
+   `dismiss`.
+4. If the screen is pushed onto a stack, add a case to `AppPath`, a branch to
+   `AppPathView` and delegate handling to the "Features Delegates" block.
+5. Tests: `extension BaseSuite { @MainActor @Suite struct XxxTests { … } }`.
+6. UI test cases: `TestCases/xxx.md`.
 
-## Поддержка iOS 16 и 17
+## Supporting iOS 16 and 17
 
-Шаблон рассчитан на iOS 18+. Чтобы опустить минимальную версию:
+The template targets iOS 18+. To lower the minimum version:
 
-1. Поменяйте `.iOS(.v18)` в `AppPackage/Package.swift` и `IPHONEOS_DEPLOYMENT_TARGET`
-   на уровне проекта.
-2. **Только для iOS 16:** Observation там нет, TCA работает через бэкпорт
-   Perception. Поэтому:
-   - оберните `body` **каждого** вью, который читает стор, в
+1. Change `.iOS(.v18)` in `AppPackage/Package.swift` and
+   `IPHONEOS_DEPLOYMENT_TARGET` at the project level.
+2. **iOS 16 only:** there's no Observation there, so TCA runs on the Perception
+   back-port. Therefore:
+   - wrap the `body` of **every** view that reads the store in
      `WithPerceptionTracking { … }`;
-   - оберните так же содержимое escaping-замыканий, которые читают стор: строки
-     `ForEach` внутри `List`/`LazyVStack`, `destination` у `NavigationStack`,
-     контент `sheet`/`popover`, `GeometryReader`, `ScrollViewReader`. Внешний
-     `WithPerceptionTracking` туда не доходит, и UI перестаёт обновляться, хотя
-     state верный;
-   - замените `@Bindable var store` на `@Perception.Bindable var store`.
+   - also wrap the contents of escaping closures that read the store: `ForEach`
+     rows inside `List`/`LazyVStack`, a `NavigationStack`'s `destination`,
+     `sheet`/`popover` content, `GeometryReader`, `ScrollViewReader`. The outer
+     `WithPerceptionTracking` doesn't reach inside them, and the UI stops updating
+     even though the state is correct;
+   - replace `@Bindable var store` with `@Perception.Bindable var store`.
 
-   Забытый `WithPerceptionTracking` в DEBUG даёт runtime-предупреждение Perception
-   «Perceptible state was accessed but is not being tracked». Следите за консолью.
-3. Замените API, которых нет на старых версиях (остальное подскажет компилятор):
-   - `Tab(...)` / `Tab(role: .search)` в `AppView` (iOS 18) →
+   A forgotten `WithPerceptionTracking` produces a Perception runtime warning in
+   DEBUG: "Perceptible state was accessed but is not being tracked". Watch the
+   console.
+3. Replace APIs that don't exist on older versions (the compiler will point out
+   the rest):
+   - `Tab(...)` / `Tab(role: .search)` in `AppView` (iOS 18) →
      `.tabItem { … }` + `.tag(AppTab.x)`;
-   - `ContentUnavailableView` в `DesignSystem` и `SearchView` (iOS 17) → свой
-     `VStack` с иконкой и текстом;
-   - `.containerRelativeFrame` в `PostsListView` (iOS 17) → `GeometryReader` или
+   - `ContentUnavailableView` in `DesignSystem` and `SearchView` (iOS 17) → your
+     own `VStack` with an icon and text;
+   - `.containerRelativeFrame` in `PostsListView` (iOS 17) → `GeometryReader` or
      `.frame(minHeight:)`.
 
-## Тесты
+## Tests
 
-В Xcode: ⌘U на схеме `TCAStarter` (в неё подключён `AppPackageTests`).
-Из терминала:
+In Xcode: ⌘U on the `TCAStarter` scheme (`AppPackageTests` is attached to it).
+From the terminal:
 
 ```bash
 xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter \
   -destination 'platform=iOS Simulator,name=iPhone 17' -skipMacroValidation
 ```
 
-- Базовый сьют `BaseSuite` с trait `.dependencies`: no-op хаптика и аналитика.
-  `apiClient` намеренно не заглушён — каждый тест явно описывает свою сеть.
-- `@MainActor` ставится на каждый сьют с `TestStore`, от базы он не наследуется.
-- Мутируемые флаги в моках — `LockIsolated`.
-- `@Shared` выставляйте до создания `TestStore`. `defaultAppStorage` не
-  переопределяйте: он уже изолирован для каждого теста.
-- Debounce/таймеры: `TestClock` + `advance`. Для обычного `Store` берите
-  `NoWaitClock` (у `ImmediateClock` есть `megaYield`, из-за которого тесты флакают).
-- `IssueReportingTestSupport` прилинкован к тестам. Без него `TestContext.current`
-  делает `dlsym` под локом TCA, и тесты флакают.
+- The base suite `BaseSuite` has a `.dependencies` trait with no-op haptics and
+  analytics. `apiClient` is deliberately not stubbed — every test spells out the
+  network calls it expects.
+- `@MainActor` goes on every suite with a `TestStore`; it isn't inherited from
+  the base.
+- Mutable flags in mocks use `LockIsolated`.
+- Set `@Shared` values before creating the `TestStore`. Don't override
+  `defaultAppStorage`: it's already isolated per test.
+- Debounce/timers: `TestClock` + `advance`. For a plain `Store` use `NoWaitClock`
+  (`ImmediateClock` calls `megaYield`, which makes tests flaky).
+- `IssueReportingTestSupport` is linked to the tests. Without it
+  `TestContext.current` does a `dlsym` under TCA's lock and tests get flaky.
 
-## Грабли тулчейна (Xcode 27)
-- TCA < 1.26 не собирается (keypath к main-actor сабскрипту), Sharing < 2.8.1 не
-  линкуется, IssueReporting < 2.1.1 даёт флаки в тестах. Нижние границы стоят в
-  `Package.swift`.
-- При апдейте пакетов Xcode может откатить транзитивные пины к своему кешу. Если
-  версии не поднимаются, пропишите `version` + `revision` в
-  `TCAStarter.xcworkspace/xcshareddata/swiftpm/Package.resolved` руками.
-- После бампа TCA один раз нажмите в Xcode «Trust & Enable» на макросах. Для
-  xcodebuild нужен `-skipMacroValidation`.
-- `store.send(_:animation:)` из вью депрекейтнут. Используйте
-  `withAnimation { _ = store.send(...) }`. `await send(_:animation:)` внутри `.run`
-  можно.
-- `scope(state:action:)` → `scope(_:action:)`. Для `@Presents`:
+## Toolchain pitfalls (Xcode 27)
+- TCA < 1.26 doesn't compile (key path to a main-actor subscript), Sharing < 2.8.1
+  doesn't link, IssueReporting < 2.1.1 makes tests flaky. The lower bounds are set
+  in `Package.swift`.
+- When updating packages Xcode may roll transitive pins back to its cache. If
+  versions don't go up, set `version` + `revision` in
+  `TCAStarter.xcworkspace/xcshareddata/swiftpm/Package.resolved` by hand.
+- After bumping TCA, click "Trust & Enable" on the macros in Xcode once. xcodebuild
+  needs `-skipMacroValidation`.
+- `store.send(_:animation:)` from views is deprecated. Use
+  `withAnimation { _ = store.send(...) }`. `await send(_:animation:)` inside `.run`
+  is fine.
+- `scope(state:action:)` → `scope(_:action:)`. For `@Presents`:
   `$store.scope(\.$alert, action: \.alert)`.
