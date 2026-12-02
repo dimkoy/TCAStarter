@@ -10,6 +10,8 @@ extension BaseSuite {
   @MainActor
   @Suite
   struct ToastTests {
+    let toast = ToastMessage.success(TextState("Saved"))
+
     @Test
     func successToastHapticAndAutoHide() async {
       let clock = TestClock()
@@ -21,8 +23,8 @@ extension BaseSuite {
         $0.haptic.success = { successCount.withValue { $0 += 1 } }
       }
 
-      await store.send(.feed(.delegate(.showToast(.success(TextState("Saved")))))) {
-        $0.toast = .success(TextState("Saved"))
+      await store.send(.feed(.delegate(.showToast(toast)))) {
+        $0.toast = toast
       }
       await clock.advance(by: AppFeature.toastDuration)
       await store.receive(\.toastDismissed) {
@@ -44,13 +46,15 @@ extension BaseSuite {
       await store.send(.feed(.delegate(.showToast(.info(TextState("First")))))) {
         $0.toast = .info(TextState("First"))
       }
-      await clock.advance(by: .seconds(2))
+      let almostDuration = AppFeature.toastDuration - .seconds(1)
+      await clock.advance(by: almostDuration)
       await store.send(.feed(.delegate(.showToast(.error(.genericError))))) {
         $0.toast = .genericError
       }
-      await clock.advance(by: .seconds(2))
-      // The first timer was cancelled — 4 s after the start the toast is still on screen.
-      #expect(store.state.toast == .genericError)
+      await clock.advance(by: almostDuration)
+      // The first timer was cancelled — its duration has long passed, and the toast
+      // is still on screen.
+      expectNoDifference(store.state.toast, .genericError)
       await clock.advance(by: .seconds(1))
       await store.receive(\.toastDismissed) {
         $0.toast = nil
@@ -70,8 +74,8 @@ extension BaseSuite {
         $0.haptic.success = { Issue.record("Haptics are disabled in settings") }
       }
 
-      await store.send(.feed(.delegate(.showToast(.success(TextState("Saved")))))) {
-        $0.toast = .success(TextState("Saved"))
+      await store.send(.feed(.delegate(.showToast(toast)))) {
+        $0.toast = toast
       }
       // Let the effect run to the end: cancelling it early (by dismissing the toast)
       // could skip the haptics branch and the test would pass even without the gate.

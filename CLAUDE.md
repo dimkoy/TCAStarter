@@ -3,32 +3,52 @@
 Шаблон приложения на TCA. Архитектура описана в `README.md`, здесь собраны
 **правила**. Каждое правило появилось из реального бага.
 
+## Перед любой работой с кодом
+- Сначала загрузить скиллы Point-Free (The Point-Free Way): мета-скилл `pfw-pfw`,
+  затем профильные — `pfw-composable-architecture`, `pfw-testing`,
+  `pfw-dependencies`, `pfw-custom-dump`, `pfw-sharing` и другие по задаче. Это
+  касается и чтения, и правок, и тестов, и ревью: без скиллов получается
+  устаревший TCA (`WithViewStore`, `.concatenate`, ручные моки). Скиллы доступны
+  по подписке Point-Free; если их нет, ориентироваться на правила ниже и на
+  существующий код.
+
 ## Сборка и тесты
 - Открывать и собирать `TCAStarter.xcworkspace`, схема `TCAStarter`. Код лежит в
   `AppPackage/` (локальный SPM). Файлы добавляются без правки pbxproj.
-- Тесты: `xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter -destination 'platform=iOS Simulator,name=iPhone 17' -skipMacroValidation`.
-  Итог смотреть через `xcrun xcresulttool get test-results summary --path <xcresult>`
-  и проверять, что `totalTestCount` не равен 0.
+- Тесты: `xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter -destination 'platform=iOS Simulator,name=iPhone 17' -skipMacroValidation -resultBundlePath <out>.xcresult`.
+- Один сьют: добавить `-only-testing:AppPackageTests/BaseSuite/SearchTests`. Все
+  сьюты вложены в `BaseSuite`, поэтому префикс `BaseSuite/` обязателен. Один тест:
+  `'-only-testing:AppPackageTests/BaseSuite/SearchTests/debouncedSearch()'` — со
+  скобками.
+- Без префикса или без скобок xcodebuild не находит ни одного теста и всё равно
+  печатает `** TEST SUCCEEDED **`. Поэтому после **каждого** прогона смотреть
+  `xcrun xcresulttool get test-results summary --path <out>.xcresult` и проверять,
+  что `totalTestCount` больше нуля.
 - Ошибки SourceKit «No such module» — это шум. Верить только сборке.
 - Не запускать xcodebuild параллельно с другим xcodebuild или билдом Xcode на том
   же DerivedData.
 
 ## TCA: редьюсеры и эффекты
 - Имена действий описывают то, что сделал пользователь или что вернулось:
-  `deleteButtonTapped`, `pageResponse`. `Action` не делать `Equatable`. Вместо
-  `TaskResult` использовать `Result<_, APIError>`.
+  `deleteButtonTapped`, `pageResponse`. `Action` не делать `Equatable`. Ответ
+  эффекта — `xxxResponse(Result<_, APIError>)` (`deleteResponse`, `postResponse`),
+  не `TaskResult` и не отдельные `xxxFailed`.
 - Публичный редьюсер: `@Reducer public struct X: Sendable`, у него
-  `public init() {}`. У `Delegate` ставить `@CasePathable`, иначе не работает
-  `receive(\.delegate.x)`.
+  `public init() {}` и `public var body: some Reducer<State, Action>`. У
+  `Delegate` ставить `@CasePathable`, иначе не работает `receive(\.delegate.x)`.
 - API TCA 2.0-ready: `Scope(\.child, action: \.child)`, `store.scope(\.child, action:)`,
   `$store.scope(\.$alert, action: \.alert)`. Из вью писать
   `withAnimation { _ = store.send(...) }` вместо `store.send(_:animation:)`.
 - Если редьюсер поставил флаг (`isLoading`, `isDeleting`), **каждый** путь выхода
   из `.run` (успех, ошибка, ранний return) обязан отправить действие, которое
   этот флаг снимет.
-- Если порядок важен («запрос → делегат → dismiss»), всё делается
+- Отменённый эффект ничего отправить не может. `await store.send(...).finish()`
+  во вью (`.refreshable`) при отмене задачи отменяет и эффект, поэтому вью сама
+  сообщает об отмене (`refreshCancelled`), а редьюсер снимает флаг.
+- Если порядок важен («делегат → тост → dismiss»), всё делается
   последовательно в **одном** `.run`. `.merge` порядок не гарантирует, а
-  родитель, обнуливший стейт ребёнка, отменит его эффект.
+  родитель, обнуливший стейт ребёнка, отменит его эффект. Делегат, после
+  которого экран закроют, уходит только из ответа на запрос.
 - Экран закрывает себя сам через `@Dependency(\.dismiss)`. Делегатов
   `dismissSelf` и per-stack `navPop` в родителе не заводить.
 - Для полей формы использовать `BindingReducer` и `case .binding(\.field)`,
@@ -69,6 +89,9 @@
   `State.removePost(id:)`), а не через `.send(.child(...))`: лишний круг действий
   не нужен. Дочернее действие шлётся, только если ребёнку нужно запустить свой
   эффект.
+- Снятие экрана со стека отменяет его эффекты. Стек сбрасывать только через
+  `state.popToRoot(_:)`: он не трогает стек, пока экран в нём выполняет запрос,
+  который нельзя терять (`AppPath.State.isDeleting`).
 - Если экран уже закрыл себя через `dismiss()`, родитель не должен ещё раз нилить
   его стейт, и наоборот. Источник закрытия один.
 - Удаление или изменение сущности на деталке: делегат `didRemove(id)`, после
@@ -107,13 +130,13 @@
 - `ForEach` в соседних секциях с пересекающимися `Int`-id: дать id с
   префиксом-namespace (`"member-\(id)"`);
 - identity строк брать по содержимому (`id: \.id`), а не по индексу;
-- пагинируемый список держать только в `List`, чтобы он виртуализировался;
+- пагинируемый список держать только в `List`, чтобы он виртуализировался.
+  Внутри `ScrollView`/`LazyVStack` он догрузит все страницы разом;
 - строка списка не должна быть `Button` с кнопками внутри label (VoiceOver их не
   видит): используйте `PostListRow` (тап по строке + кнопки-чипы +
-  accessibility-действия).
-  Внутри `ScrollView`/`LazyVStack` он догрузит все страницы разом;
-- догрузку запускать через `.task(id: pagesLoaded)` на строке-лоадере: не через
-  `onAppear` (если лоадер остался видимым, он больше не придёт) и не по
+  accessibility-действия);
+- догрузку запускать через `.task(id: store.isLoadingPage)` на строке-лоадере: не
+  через `onAppear` (если лоадер остался видимым, он больше не придёт) и не по
   `posts.count` (после refresh число постов может не измениться);
 - `.refreshable` работает только на прокручиваемом контейнере: пустое состояние
   оборачивать в `ScrollView` + `.containerRelativeFrame(.vertical)`;
@@ -136,7 +159,14 @@
   упадёт как `unimplemented`, и это правильно.
 - Для флагов в моках использовать `LockIsolated`. `@Shared` выставлять до создания
   `TestStore`, `defaultAppStorage` не трогать.
-- Debounce и таймеры проверять через `TestClock` + `advance`, в обычном `Store` —
-  через `NoWaitClock`.
+- Debounce и таймеры проверять через `TestClock` + `advance`.
+- `TestStore` всегда исчерпывающий, `exhaustivity = .off` не использовать: если
+  часть стейта «не про этот тест», задать её в начальном стейте.
+- Повторяющиеся id в тесте выносить в константу (`let postID = 7`). Значения
+  сравнивать через `expectNoDifference`, мутации вне `TestStore` — через
+  `expectDifference`; «ничего не изменилось» — копия + `expectNoDifference`.
+  `#expect` оставлять для скаляров и флагов.
+- Для `Result<Void, _>` писать `receive(\.xxxResponse)`: `receive(\.xxxResponse.success)`
+  роняет компилятор.
 - На каждый исправленный баг писать регресс-тест, отдельно на корень и на симптом.
 - После фичи: юнит-тесты, `TestCases/<feature>.md` и прогон на симуляторе.

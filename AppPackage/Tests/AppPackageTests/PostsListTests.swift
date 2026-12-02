@@ -68,7 +68,8 @@ extension BaseSuite {
       }
       await store.receive(\.pageResponse) {
         $0.isLoadingNextPage = false
-        $0.posts = IdentifiedArray(uniqueElements: (1...39).map { Post.fixture($0) })
+        // Post 20 came with both pages and is not duplicated.
+        $0.posts.append(contentsOf: (21...39).map { Post.fixture($0) })
         $0.nextSkip = 40
         $0.hasMore = false
       }
@@ -241,13 +242,14 @@ extension BaseSuite {
     /// otherwise one post would be lost.
     @Test
     func removePostShiftsOffset() {
-      var state = PostsList.State(source: .all, posts: [.fixture(1), .fixture(2)])
+      let removedID = 1
+      var state = PostsList.State(source: .all, posts: [.fixture(removedID), .fixture(2)])
       state.nextSkip = 2
 
       expectDifference(state) {
-        state.removePost(id: 1)
+        state.removePost(id: removedID)
       } changes: {
-        $0.posts.remove(id: 1)
+        $0.posts.remove(id: removedID)
         $0.nextSkip = 1
       }
       // Unknown id — no-op.
@@ -256,5 +258,43 @@ extension BaseSuite {
       expectNoDifference(state, unchanged)
     }
 
+    /// Regression: SwiftUI can cancel the `refreshable` task, which cancels the
+    /// effect before it answers, so the view reports the cancellation. The refresh
+    /// flag must not stay set, otherwise the loader row can never start the next page.
+    @Test
+    func cancelledRefreshKeepsPaginationEnabled() async {
+      var state = PostsList.State(source: .all, posts: [.fixture(1)])
+      state.loadState = .loaded
+      state.hasMore = true
+      state.nextSkip = 1
+      let store = TestStore(initialState: state) {
+        PostsList()
+      } withDependencies: {
+        $0.apiClient.posts = { skip, _ in
+          if skip == 0 { try await Task.never() }
+          return .fixture(2...2, skip: skip, total: 2)
+        }
+      }
+
+      let refresh = await store.send(.refreshPulled) {
+        $0.isRefreshing = true
+      }
+      await refresh.cancel()
+      await store.send(.refreshCancelled) {
+        $0.isRefreshing = false
+      }
+      // Reported twice, or after the response already arrived — no-op.
+      await store.send(.refreshCancelled)
+
+      await store.send(.nextPageLoaderAppeared) {
+        $0.isLoadingNextPage = true
+      }
+      await store.receive(\.pageResponse) {
+        $0.isLoadingNextPage = false
+        $0.posts.append(.fixture(2))
+        $0.nextSkip = 2
+        $0.hasMore = false
+      }
+    }
   }
 }

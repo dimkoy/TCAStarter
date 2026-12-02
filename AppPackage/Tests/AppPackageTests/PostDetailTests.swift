@@ -11,18 +11,20 @@ extension BaseSuite {
   @MainActor
   @Suite
   struct PostDetailTests {
-    /// Deletion: request → `didRemove` delegate → toast → dismiss, strictly in order
-    /// and in a single effect.
+    let postID = 7
+
+    /// Deletion: request → response → `didRemove` delegate → toast → dismiss,
+    /// strictly in order.
     @Test
     func deleteFlow() async {
-      let deletedID = LockIsolated<Int?>(nil)
+      let deletedIDs = LockIsolated<[Post.ID]>([])
       let events = LockIsolated<[AnalyticsEvent]>([])
       let isDismissed = LockIsolated(false)
-      let store = TestStore(initialState: PostDetail.State(post: .fixture(7))) {
+      let store = TestStore(initialState: PostDetail.State(post: .fixture(postID))) {
         PostDetail()
       } withDependencies: {
         $0.analytics.track = { event in events.withValue { $0.append(event) } }
-        $0.apiClient.deletePost = { id in deletedID.setValue(id) }
+        $0.apiClient.deletePost = { id in deletedIDs.withValue { $0.append(id) } }
         $0.dismiss = DismissEffect { isDismissed.setValue(true) }
       }
 
@@ -40,12 +42,13 @@ extension BaseSuite {
         $0.alert = nil
         $0.isDeleting = true
       }
-      await store.receive(\.delegate.didRemove, 7)
+      await store.receive(\.deleteResponse)
+      await store.receive(\.delegate.didRemove, postID)
       await store.receive(\.delegate.showToast, .success(TextState("Post deleted")))
       await store.finish()
 
-      #expect(deletedID.value == 7)
-      expectNoDifference(events.value, [.postDeleted(id: 7)])
+      expectNoDifference(deletedIDs.value, [postID])
+      expectNoDifference(events.value, [.postDeleted(id: postID)])
       #expect(isDismissed.value)
     }
 
@@ -53,20 +56,20 @@ extension BaseSuite {
     /// `isDeleting` is reset (otherwise the spinner stays forever).
     @Test
     func deleteFailureResetsFlag() async {
-      let store = TestStore(initialState: PostDetail.State(post: .fixture(7))) {
+      var state = PostDetail.State(post: .fixture(postID))
+      state.alert = .deleteConfirmation
+      let store = TestStore(initialState: state) {
         PostDetail()
       } withDependencies: {
         $0.apiClient.deletePost = { _ in throw APIError.server(status: 500, message: nil) }
         $0.dismiss = DismissEffect { Issue.record("The screen must not close on failure") }
       }
-      // The alert isn't under test here — only the failure branch is checked.
-      store.exhaustivity = .off(showSkippedAssertions: false)
 
-      await store.send(.deleteButtonTapped)
       await store.send(.alert(.presented(.confirmDeletion))) {
+        $0.alert = nil
         $0.isDeleting = true
       }
-      await store.receive(\.deleteFailed) {
+      await store.receive(\.deleteResponse) {
         $0.isDeleting = false
       }
       await store.receive(\.delegate.showToast, .genericError)
@@ -74,7 +77,7 @@ extension BaseSuite {
 
     @Test
     func openByIDLoadsPost() async {
-      let store = TestStore(initialState: PostDetail.State(id: 3)) {
+      let store = TestStore(initialState: PostDetail.State(id: postID)) {
         PostDetail()
       } withDependencies: {
         $0.apiClient.post = { .fixture($0) }
@@ -82,13 +85,13 @@ extension BaseSuite {
 
       await store.send(.task)
       await store.receive(\.postResponse) {
-        $0.post = .fixture(3)
+        $0.post = .fixture(postID)
       }
     }
 
     @Test
     func openByIDNotFound() async {
-      let store = TestStore(initialState: PostDetail.State(id: 404)) {
+      let store = TestStore(initialState: PostDetail.State(id: postID)) {
         PostDetail()
       } withDependencies: {
         $0.apiClient.post = { _ in throw APIError.server(status: 404, message: "not found") }
@@ -104,16 +107,16 @@ extension BaseSuite {
     /// shows a placeholder, hides the delete button and stops loading the post.
     @Test
     func removedElsewhereShowsPlaceholder() async {
-      var state = PostDetail.State(post: .fixture(5))
+      var state = PostDetail.State(post: .fixture(postID))
       await expectDifference(state) {
-        state.removePost(id: 5)
+        state.removePost(id: postID)
       } changes: {
         $0.isRemoved = true
         $0.post = nil
       }
       // A different post — no-op.
       let unchanged = state
-      state.removePost(id: 6)
+      state.removePost(id: postID + 1)
       expectNoDifference(state, unchanged)
 
       let store = TestStore(initialState: state) {
@@ -127,10 +130,10 @@ extension BaseSuite {
     /// otherwise it would flash the placeholder during the pop animation.
     @Test
     func deletingScreenIgnoresRemoval() {
-      var state = PostDetail.State(post: .fixture(5))
+      var state = PostDetail.State(post: .fixture(postID))
       state.isDeleting = true
       let unchanged = state
-      state.removePost(id: 5)
+      state.removePost(id: postID)
       expectNoDifference(state, unchanged)
     }
 
@@ -140,7 +143,7 @@ extension BaseSuite {
     @Test
     func retryCancelsInFlightFetch() async {
       let calls = LockIsolated(0)
-      let store = TestStore(initialState: PostDetail.State(id: 3)) {
+      let store = TestStore(initialState: PostDetail.State(id: postID)) {
         PostDetail()
       } withDependencies: {
         $0.apiClient.post = { id in
@@ -153,7 +156,7 @@ extension BaseSuite {
       await store.send(.task)
       await store.send(.retryButtonTapped)
       await store.receive(\.postResponse) {
-        $0.post = .fixture(3)
+        $0.post = .fixture(postID)
       }
       #expect(calls.value == 2)
     }
@@ -161,7 +164,7 @@ extension BaseSuite {
     /// The post is already on screen (it came from a list) — a failed refresh doesn't hide it.
     @Test
     func refreshFailureKeepsShownPost() async {
-      let store = TestStore(initialState: PostDetail.State(post: .fixture(1))) {
+      let store = TestStore(initialState: PostDetail.State(post: .fixture(postID))) {
         PostDetail()
       } withDependencies: {
         $0.apiClient.post = { _ in throw URLError(.timedOut) }

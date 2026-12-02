@@ -21,14 +21,14 @@ extension AppFeature {
 
     case let .search(query):
       state.selectedTab = .search
-      state[path: .search].removeAll()
+      state.popToRoot(.search)
       // Feed the query to the search reducer the same way keyboard input does —
       // debounce, cancellation and races are handled in one place.
       return .send(.search(.binding(.set(\.query, query))))
 
     case let .tab(tab):
       state.selectedTab = tab
-      state[path: tab].removeAll()
+      state.popToRoot(tab)
       return .none
 
     case let .tag(tag):

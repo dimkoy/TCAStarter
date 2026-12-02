@@ -17,7 +17,7 @@
 | iOS | 18.0+ (нативный Observation: `@Bindable`, без `WithPerceptionTracking`). Как опуститься до iOS 16 — [ниже](#поддержка-ios-16-и-17) |
 | Xcode | 27 (Swift 6, strict concurrency) |
 | TCA | 1.26.2 + трейт `ComposableArchitecture2Deprecations` |
-| Тесты | Swift Testing + `TestStore`, 57 тестов (73 прогона) |
+| Тесты | Swift Testing + `TestStore`, 60 тестов (76 прогонов) |
 
 ## Структура
 
@@ -147,6 +147,14 @@ success срабатывает хаптика (если не выключена 
    - `.containerRelativeFrame` в `PostsListView` (iOS 17) → `GeometryReader` или
      `.frame(minHeight:)`.
 
+4. Юнит-тесты гоняются только на свежей iOS и не ловят краши, которые зависят от
+   версии рантайма. Запустите приложение на симуляторе с новой минимальной iOS.
+   Известный случай: `await send(...)` прямо в теле `withTaskGroup` внутри `.run`
+   завершает процесс на iOS младше 18 (`send` выставляет task-local значения, а
+   старый рантайм запрещает это внутри группы задач). В шаблоне такого кода нет;
+   если добавляете группу задач, отдавайте результаты через `AsyncStream` и
+   вызывайте `send` снаружи группы.
+
 ## Тесты
 
 В Xcode: ⌘U на схеме `TCAStarter` (в неё подключён `AppPackageTests`).
@@ -163,8 +171,13 @@ xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter \
 - Мутируемые флаги в моках — `LockIsolated`.
 - `@Shared` выставляйте до создания `TestStore`. `defaultAppStorage` не
   переопределяйте: он уже изолирован для каждого теста.
-- Debounce/таймеры: `TestClock` + `advance`. Для обычного `Store` берите
-  `NoWaitClock` (у `ImmediateClock` есть `megaYield`, из-за которого тесты флакают).
+- Debounce/таймеры: `TestClock` + `advance`.
+- Один сьют: добавьте `-only-testing:AppPackageTests/BaseSuite/SearchTests`. Все
+  сьюты вложены в `BaseSuite`, поэтому префикс `BaseSuite/` обязателен: без него
+  xcodebuild не находит ни одного теста и всё равно печатает
+  `** TEST SUCCEEDED **`. Добавьте `-resultBundlePath out.xcresult` и проверяйте,
+  что `totalTestCount` больше нуля:
+  `xcrun xcresulttool get test-results summary --path out.xcresult`.
 - `IssueReportingTestSupport` прилинкован к тестам. Без него `TestContext.current`
   делает `dlsym` под локом TCA, и тесты флакают.
 
@@ -182,3 +195,7 @@ xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter \
   можно.
 - `scope(state:action:)` → `scope(_:action:)`. Для `@Presents`:
   `$store.scope(\.$alert, action: \.alert)`.
+
+## Лицензия
+
+[MIT](LICENSE)

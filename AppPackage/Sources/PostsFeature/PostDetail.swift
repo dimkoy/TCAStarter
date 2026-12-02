@@ -9,8 +9,9 @@ import Models
 /// Patterns on display:
 /// - the screen closes itself via `@Dependency(\.dismiss)` — the parent doesn't
 ///   need `dismissSelf` delegates or per-stack `navPop`;
-/// - "delete → notify → close" runs sequentially in ONE `.run`: the request is
-///   guaranteed to finish before the screen goes away;
+/// - the delegate is sent from the delete RESPONSE, and "notify → toast → close"
+///   runs sequentially in ONE `.run`: the request is guaranteed to finish before
+///   the screen goes away;
 /// - deletion is reported via the `didRemove` delegate; lists update themselves in
 ///   place without refetching;
 /// - confirmation is an `AlertState` in `@Presents`, testable like any other state.
@@ -54,7 +55,7 @@ public struct PostDetail: Sendable {
   public enum Action {
     case alert(PresentationAction<Alert>)
     case deleteButtonTapped
-    case deleteFailed(APIError)
+    case deleteResponse(Result<Void, APIError>)
     case delegate(Delegate)
     case postResponse(Result<Post, APIError>)
     case retryButtonTapped
@@ -81,44 +82,34 @@ public struct PostDetail: Sendable {
 
   public init() {}
 
-  public var body: some ReducerOf<Self> {
+  public var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
       case .alert(.presented(.confirmDeletion)):
         state.isDeleting = true
         return .run { [id = state.id] send in
-          do {
-            try await apiClient.deletePost(id: id)
-          } catch {
-            // `isDeleting` must be reset on this path too, otherwise the button gets stuck.
-            await send(.deleteFailed(APIError(error)))
-            return
-          }
-          analytics.track(.postDeleted(id: id))
-          await send(.delegate(.didRemove(id)))
-          await send(.delegate(.showToast(.success(TextState("Post deleted")))))
-          await dismiss()
+          await send(.deleteResponse(Result { try await apiClient.deletePost(id: id) }.mapError(APIError.init)))
         }
 
       case .alert:
         return .none
 
       case .deleteButtonTapped:
-        state.alert = AlertState {
-          TextState("Delete this post?")
-        } actions: {
-          ButtonState(role: .destructive, action: .confirmDeletion) {
-            TextState("Delete")
-          }
-          ButtonState(role: .cancel) {
-            TextState("Cancel")
-          }
-        } message: {
-          TextState("This action cannot be undone.")
-        }
+        state.alert = .deleteConfirmation
         return .none
 
-      case let .deleteFailed(error):
+      case .deleteResponse(.success):
+        // `isDeleting` stays set: the screen is on its way out, and the flag keeps
+        // the parent from popping it before the lists hear about the deletion.
+        return .run { [id = state.id] send in
+          analytics.track(.postDeleted(id: id))
+          await send(.delegate(.didRemove(id)))
+          await send(.delegate(.showToast(.success(TextState("Post deleted")))))
+          await dismiss()
+        }
+
+      case let .deleteResponse(.failure(error)):
+        // The flag is reset on this path too, otherwise the button gets stuck.
         state.isDeleting = false
         return .send(.delegate(.showToast(ToastMessage(error))))
 
@@ -161,6 +152,23 @@ public struct PostDetail: Sendable {
     // Re-showing the screen and "Try again" must not race two requests: the
     // responses would arrive in arbitrary order.
     .cancellable(id: CancelID.fetch, cancelInFlight: true)
+  }
+}
+
+extension AlertState<PostDetail.Action.Alert> {
+  static var deleteConfirmation: Self {
+    Self {
+      TextState("Delete this post?")
+    } actions: {
+      ButtonState(role: .destructive, action: .confirmDeletion) {
+        TextState("Delete")
+      }
+      ButtonState(role: .cancel) {
+        TextState("Cancel")
+      }
+    } message: {
+      TextState("This action cannot be undone.")
+    }
   }
 }
 

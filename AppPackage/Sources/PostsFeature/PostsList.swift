@@ -54,8 +54,10 @@ public struct PostsList: Sendable {
     }
 
     /// Any page load is in flight. The view restarts the loader row's `task(id:)` on
-    /// it: whenever a load ends — success, failure or cancellation — a still visible
-    /// loader row asks for the next page again instead of spinning forever.
+    /// it: whenever a load ends — with a response, or cancelled by a refresh
+    /// (`refreshPulled`) or by SwiftUI (`refreshCancelled`) — a still visible loader
+    /// row asks for the next page again instead of spinning forever. A cancelled
+    /// effect can't send its response, so every cancellation resets its flag itself.
     public var isLoadingPage: Bool {
       isLoadingNextPage || isRefreshing || loadState == .loading
     }
@@ -86,6 +88,7 @@ public struct PostsList: Sendable {
     case nextPageRetryButtonTapped
     case pageResponse(skip: Int, Result<PostsPage, APIError>)
     case postTapped(Post.ID)
+    case refreshCancelled
     case refreshPulled
     case retryButtonTapped
     case tagTapped(String)
@@ -105,7 +108,7 @@ public struct PostsList: Sendable {
 
   public init() {}
 
-  public var body: some ReducerOf<Self> {
+  public var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
       case .delegate:
@@ -158,6 +161,14 @@ public struct PostsList: Sendable {
       case let .postTapped(id):
         guard let post = state.posts[id: id] else { return .none }
         return .send(.delegate(.openPost(post)))
+
+      case .refreshCancelled:
+        // The view's `refreshable` task was cancelled, and the effect with it: its
+        // response will never arrive, so the flag is reset here.
+        guard state.isRefreshing else { return .none }
+        state.isRefreshing = false
+        state.removedDuringLoad = []
+        return .none
 
       case .refreshPulled:
         // The refresh replaces the list, so an in-flight next page (built on the old

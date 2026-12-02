@@ -46,6 +46,15 @@ extension AppPath.State {
     }
   }
 
+  /// The screen is running a request that must not be cancelled: removing the
+  /// screen from the stack cancels its effects (see `AppFeature.State.popToRoot`).
+  var isDeleting: Bool {
+    switch self {
+    case let .postDetail(detail): detail.isDeleting
+    case .tagPosts: false
+    }
+  }
+
   /// A post was deleted elsewhere: whatever this screen is, it updates itself in place.
   mutating func removePost(id: Post.ID) {
     switch self {

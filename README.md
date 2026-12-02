@@ -17,7 +17,7 @@ example — replace it with your own features and keep the infrastructure.
 | iOS | 18.0+ (native Observation: `@Bindable`, no `WithPerceptionTracking`). Going down to iOS 16 — [see below](#supporting-ios-16-and-17) |
 | Xcode | 27 (Swift 6, strict concurrency) |
 | TCA | 1.26.2 + the `ComposableArchitecture2Deprecations` trait |
-| Tests | Swift Testing + `TestStore`, 57 tests (73 runs) |
+| Tests | Swift Testing + `TestStore`, 60 tests (76 runs) |
 
 ## Structure
 
@@ -152,6 +152,14 @@ The template targets iOS 18+. To lower the minimum version:
    - `.containerRelativeFrame` in `PostsListView` (iOS 17) → `GeometryReader` or
      `.frame(minHeight:)`.
 
+4. The unit tests run on the newest iOS only, so they can't catch crashes that
+   depend on the runtime version. Run the app on a simulator with your new
+   minimum iOS. A known one: `await send(...)` directly inside the body of
+   `withTaskGroup` in a `.run` aborts the process before iOS 18 (`send` sets
+   task-local values, which the older runtime forbids inside a task group). The
+   template has no such code; if you add a task group, hand its results out
+   through an `AsyncStream` and call `send` outside the group.
+
 ## Tests
 
 In Xcode: ⌘U on the `TCAStarter` scheme (`AppPackageTests` is attached to it).
@@ -170,8 +178,12 @@ xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter \
 - Mutable flags in mocks use `LockIsolated`.
 - Set `@Shared` values before creating the `TestStore`. Don't override
   `defaultAppStorage`: it's already isolated per test.
-- Debounce/timers: `TestClock` + `advance`. For a plain `Store` use `NoWaitClock`
-  (`ImmediateClock` calls `megaYield`, which makes tests flaky).
+- Debounce/timers: `TestClock` + `advance`.
+- One suite: add `-only-testing:AppPackageTests/BaseSuite/SearchTests`. Every suite
+  is nested in `BaseSuite`, so the `BaseSuite/` prefix is required; without it
+  xcodebuild matches no tests and still prints `** TEST SUCCEEDED **`. Add
+  `-resultBundlePath out.xcresult` and check that `totalTestCount` is above zero:
+  `xcrun xcresulttool get test-results summary --path out.xcresult`.
 - `IssueReportingTestSupport` is linked to the tests. Without it
   `TestContext.current` does a `dlsym` under TCA's lock and tests get flaky.
 
@@ -189,3 +201,7 @@ xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter \
   is fine.
 - `scope(state:action:)` → `scope(_:action:)`. For `@Presents`:
   `$store.scope(\.$alert, action: \.alert)`.
+
+## License
+
+[MIT](LICENSE)

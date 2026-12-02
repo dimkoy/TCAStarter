@@ -12,6 +12,9 @@ public struct Endpoint: Equatable, Sendable {
     case put = "PUT"
   }
 
+  /// The one default request timeout, in seconds (`APIConfiguration` uses it too).
+  public static let defaultTimeout: TimeInterval = 20
+
   public var body: Data?
   public var method: Method
   public var path: String
@@ -30,7 +33,7 @@ public struct Endpoint: Equatable, Sendable {
   }
 
   /// Builds the `URLRequest`. A pure function, covered by tests without a network.
-  public func urlRequest(baseURL: URL, timeout: TimeInterval = 30) -> URLRequest {
+  public func urlRequest(baseURL: URL, timeout: TimeInterval = Self.defaultTimeout) -> URLRequest {
     var components = URLComponents(
       url: baseURL.appending(path: path),
       resolvingAgainstBaseURL: false

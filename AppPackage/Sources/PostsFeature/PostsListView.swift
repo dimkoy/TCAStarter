@@ -37,7 +37,7 @@ public struct PostsListView: View {
           EmptyStateView(systemImage: "tray", title: Text("No posts yet"))
             .containerRelativeFrame(.vertical)
         }
-        .refreshable { await store.send(.refreshPulled).finish() }
+        .refreshable { await refreshPulled() }
       } else {
         list
       }
@@ -70,8 +70,17 @@ public struct PostsListView: View {
       }
     }
     .listStyle(.plain)
+    .refreshable { await refreshPulled() }
+  }
+
+  private func refreshPulled() async {
     // The view awaits the effect — the system spinner shows exactly while the request runs.
-    .refreshable { await store.send(.refreshPulled).finish() }
+    await store.send(.refreshPulled).finish()
+    // SwiftUI cancelled the refresh (e.g. the list was replaced mid-request): `finish()`
+    // cancelled the effect with it, and a cancelled effect can't report back.
+    if Task.isCancelled {
+      store.send(.refreshCancelled)
+    }
   }
 }
 

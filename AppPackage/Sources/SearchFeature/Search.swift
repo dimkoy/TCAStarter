@@ -75,6 +75,7 @@ public struct Search: Sendable {
   }
 
   public static let debounce: Duration = .milliseconds(400)
+  public static let resultsLimit = 50
 
   enum CancelID { case search }
 
@@ -83,7 +84,7 @@ public struct Search: Sendable {
 
   public init() {}
 
-  public var body: some ReducerOf<Self> {
+  public var body: some Reducer<State, Action> {
     BindingReducer()
     Reduce { state, action in
       switch action {
@@ -146,7 +147,7 @@ public struct Search: Sendable {
         try await clock.sleep(for: Self.debounce)
       }
       let result = await Result {
-        try await apiClient.searchPosts(query: query, skip: 0, limit: 50)
+        try await apiClient.searchPosts(query: query, skip: 0, limit: Self.resultsLimit)
       }
       await send(.searchResponse(query: query, result.mapError(APIError.init)))
     }

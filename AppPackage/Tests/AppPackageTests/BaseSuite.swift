@@ -38,17 +38,3 @@ extension PostsPage {
     PostsPage(posts: ids.map { Post.fixture($0) }, skip: skip, total: total)
   }
 }
-
-/// A clock whose `sleep` returns immediately. `ImmediateClock.sleep` calls
-/// `Task.megaYield()` (20 detached `.background`-priority tasks), which starve for
-/// seconds on a loaded simulator. Use this clock with a plain `Store` waiting on a
-/// debounce; with `TestStore` use `TestClock` and an explicit `advance`.
-struct NoWaitClock: Clock {
-  var now: ContinuousClock.Instant { ContinuousClock.now }
-  var minimumResolution: Duration { .zero }
-
-  func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
-    try Task.checkCancellation()
-    await Task.yield()
-  }
-}

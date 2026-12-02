@@ -66,7 +66,7 @@ public struct AppFeature: Sendable {
 
   public init() {}
 
-  public var body: some ReducerOf<Self> {
+  public var body: some Reducer<State, Action> {
     Scope(\.feed, action: \.feed) {
       PostsList()
     }
@@ -84,7 +84,7 @@ public struct AppFeature: Sendable {
 
       case let .tabSelected(tab):
         guard tab != state.selectedTab else {
-          state[path: tab].removeAll()
+          state.popToRoot(tab)
           return .none
         }
         state.selectedTab = tab
@@ -188,6 +188,15 @@ extension AppFeature.State {
   mutating func push(_ screen: AppPath.State) {
     guard self[path: selectedTab].last?.destination != screen.destination else { return }
     self[path: selectedTab].append(screen)
+  }
+
+  /// Pops a tab's stack to the root (tapping the active tab again, tab deep links).
+  /// Removing a screen cancels its effects, so the stack stays while a screen in it
+  /// is deleting: the request would be cancelled mid-flight and the lists would
+  /// never hear `didRemove`. That screen closes itself when it's done.
+  mutating func popToRoot(_ tab: AppTab) {
+    guard !self[path: tab].contains(where: \.isDeleting) else { return }
+    self[path: tab].removeAll()
   }
 
   /// A given tab's stack. The only place that lists all stacks — when adding a

@@ -18,8 +18,9 @@ extension BaseSuite {
         Search()
       } withDependencies: {
         $0.continuousClock = clock
-        $0.apiClient.searchPosts = { query, _, _ in
+        $0.apiClient.searchPosts = { query, _, limit in
           #expect(query == "love")
+          #expect(limit == Search.resultsLimit)
           return .fixture(1...2, skip: 0, total: 2)
         }
       }
@@ -47,7 +48,7 @@ extension BaseSuite {
         Search()
       }
 
-      await store.send(.binding(.set(\.query, "love ")))  {
+      await store.send(.binding(.set(\.query, "love "))) {
         $0.query = "love "
       }
     }
@@ -115,7 +116,7 @@ extension BaseSuite {
         $0.results = []
         $0.total = nil
       }
-      #expect(store.state.phase == .failed(.genericError))
+      expectNoDifference(store.state.phase, .failed(.genericError))
 
       await store.send(.retryButtonTapped) {
         $0.error = nil
@@ -167,19 +168,20 @@ extension BaseSuite {
       await store.send(.binding(.set(\.query, "   "))) {
         $0.query = "   "
       }
-      #expect(store.state.phase == .prompt)
+      expectNoDifference(store.state.phase, .prompt)
     }
 
     @Test
     func removePostUpdatesResultsAndTotal() {
+      let removedID = 1
       var state = Search.State(query: "a")
-      state.results = [.fixture(1), .fixture(2)]
+      state.results = [.fixture(removedID), .fixture(2)]
       state.total = 2
 
       expectDifference(state) {
-        state.removePost(id: 1)
+        state.removePost(id: removedID)
       } changes: {
-        $0.results.remove(id: 1)
+        $0.results.remove(id: removedID)
         $0.total = 1
       }
       let unchanged = state
@@ -191,16 +193,16 @@ extension BaseSuite {
     func phases() {
       var state = Search.State(query: "a")
       state.isSearching = true
-      #expect(state.phase == .loading)
+      expectNoDifference(state.phase, .loading)
       state.isSearching = false
       state.total = 0
-      #expect(state.phase == .empty)
+      expectNoDifference(state.phase, .empty)
       state.results = [.fixture(1)]
       state.total = 1
-      #expect(state.phase == .results)
+      expectNoDifference(state.phase, .results)
       // The previous results stay on screen while a new request is running.
       state.isSearching = true
-      #expect(state.phase == .results)
+      expectNoDifference(state.phase, .results)
     }
   }
 }

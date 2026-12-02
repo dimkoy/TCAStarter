@@ -35,7 +35,7 @@ extension BaseSuite {
     ])
     func parses(url: String, expected: DeeplinkRoute) throws {
       let url = try #require(URL(string: url))
-      #expect(DeeplinkRoute(url: url) == expected)
+      expectNoDifference(DeeplinkRoute(url: url), expected)
     }
 
     @Test(arguments: [
@@ -55,14 +55,15 @@ extension BaseSuite {
     /// A content deep link opens on the CURRENT tab's stack.
     @Test
     func postOpensOnCurrentTab() async throws {
+      let postID = 5
       var state = AppFeature.State()
       state.selectedTab = .settings
       let store = TestStore(initialState: state) {
         AppFeature()
       }
 
-      await store.send(.deeplinkOpened(try #require(URL(string: "tcastarter://posts/5")))) {
-        $0.settingsPath[id: 0] = .postDetail(PostDetail.State(id: 5))
+      await store.send(.deeplinkOpened(try #require(URL(string: "tcastarter://posts/\(postID)")))) {
+        $0.settingsPath[id: 0] = .postDetail(PostDetail.State(id: postID))
       }
     }
 
@@ -85,23 +86,24 @@ extension BaseSuite {
     /// does (debounce → request → results).
     @Test
     func searchRouteRunsSearch() async throws {
+      let query = "love"
       let clock = TestClock()
       let store = TestStore(initialState: AppFeature.State()) {
         AppFeature()
       } withDependencies: {
         $0.continuousClock = clock
-        $0.apiClient.searchPosts = { query, _, _ in
-          #expect(query == "love")
+        $0.apiClient.searchPosts = { searched, _, _ in
+          #expect(searched == query)
           return .fixture(1...1, skip: 0, total: 1)
         }
       }
 
-      await store.send(.deeplinkOpened(try #require(URL(string: "tcastarter://search?q=love")))) {
+      await store.send(.deeplinkOpened(try #require(URL(string: "tcastarter://search?q=\(query)")))) {
         $0.selectedTab = .search
       }
       await store.receive(\.search.binding) {
-        $0.search.query = "love"
-        $0.search.lastSearchedQuery = "love"
+        $0.search.query = query
+        $0.search.lastSearchedQuery = query
         $0.search.isSearching = true
       }
       await clock.advance(by: Search.debounce)

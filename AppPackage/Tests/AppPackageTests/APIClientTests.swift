@@ -17,7 +17,10 @@ extension BaseSuite {
     func endpointBuildsURL() {
       let request = Endpoint.searchPosts(query: "hello world", skip: 20, limit: 10)
         .urlRequest(baseURL: baseURL)
-      #expect(request.url?.absoluteString == "https://api.example.com/posts/search?q=hello%20world&skip=20&limit=10")
+      expectNoDifference(
+        request.url?.absoluteString,
+        "https://api.example.com/posts/search?q=hello%20world&skip=20&limit=10"
+      )
       #expect(request.httpMethod == "GET")
       #expect(Endpoint.deletePost(id: 3).urlRequest(baseURL: baseURL).httpMethod == "DELETE")
     }
@@ -26,7 +29,10 @@ extension BaseSuite {
     @Test
     func queryEncodesPlus() {
       let request = Endpoint.searchPosts(query: "c++ & more", skip: 0, limit: 10).urlRequest(baseURL: baseURL)
-      #expect(request.url?.absoluteString == "https://api.example.com/posts/search?q=c%2B%2B%20%26%20more&skip=0&limit=10")
+      expectNoDifference(
+        request.url?.absoluteString,
+        "https://api.example.com/posts/search?q=c%2B%2B%20%26%20more&skip=0&limit=10"
+      )
     }
 
     @Test
@@ -75,9 +81,10 @@ extension BaseSuite {
 
     @Test
     func transportErrorsMapping() {
-      #expect(APIError(URLError(.notConnectedToInternet)) == .noInternet)
-      #expect(APIError(URLError(.timedOut)) == .timeout)
-      #expect(APIError(APIError.server(status: 500, message: nil)) == .server(status: 500, message: nil))
+      let serverError = APIError.server(status: 500, message: nil)
+      expectNoDifference(APIError(URLError(.notConnectedToInternet)), .noInternet)
+      expectNoDifference(APIError(URLError(.timedOut)), .timeout)
+      expectNoDifference(APIError(serverError), serverError)
     }
 
     /// Regression guard: a duplicate on a page boundary doesn't crash `IdentifiedArray`.

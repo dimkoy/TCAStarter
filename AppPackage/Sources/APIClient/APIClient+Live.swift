@@ -8,7 +8,7 @@ public struct APIConfiguration: Sendable {
   public var baseURL: URL
   public var timeout: TimeInterval
 
-  public init(baseURL: URL, timeout: TimeInterval = 20) {
+  public init(baseURL: URL, timeout: TimeInterval = Endpoint.defaultTimeout) {
     self.baseURL = baseURL
     self.timeout = timeout
   }
