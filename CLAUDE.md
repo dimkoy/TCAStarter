@@ -1,172 +1,174 @@
-# CLAUDE.md — правила работы в этом репозитории
+# CLAUDE.md — rules for working in this repository
 
-Шаблон приложения на TCA. Архитектура описана в `README.md`, здесь собраны
-**правила**. Каждое правило появилось из реального бага.
+A TCA app template. The architecture is described in `README.md`; this file holds
+the **rules**. Every rule comes from a real bug.
 
-## Перед любой работой с кодом
-- Сначала загрузить скиллы Point-Free (The Point-Free Way): мета-скилл `pfw-pfw`,
-  затем профильные — `pfw-composable-architecture`, `pfw-testing`,
-  `pfw-dependencies`, `pfw-custom-dump`, `pfw-sharing` и другие по задаче. Это
-  касается и чтения, и правок, и тестов, и ревью: без скиллов получается
-  устаревший TCA (`WithViewStore`, `.concatenate`, ручные моки). Скиллы доступны
-  по подписке Point-Free; если их нет, ориентироваться на правила ниже и на
-  существующий код.
+## Before any work with the code
+- Load the Point-Free skills first (The Point-Free Way): the meta-skill `pfw-pfw`,
+  then the relevant ones — `pfw-composable-architecture`, `pfw-testing`,
+  `pfw-dependencies`, `pfw-custom-dump`, `pfw-sharing` and others as the task
+  needs. This applies to reading, editing, testing and reviewing: without the
+  skills you get outdated TCA (`WithViewStore`, `.concatenate`, hand-written
+  mocks). The skills come with a Point-Free subscription; if you don't have them,
+  follow the rules below and the existing code.
 
-## Сборка и тесты
-- Открывать и собирать `TCAStarter.xcworkspace`, схема `TCAStarter`. Код лежит в
-  `AppPackage/` (локальный SPM). Файлы добавляются без правки pbxproj.
-- Тесты: `xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter -destination 'platform=iOS Simulator,name=iPhone 17' -skipMacroValidation -resultBundlePath <out>.xcresult`.
-- Один сьют: добавить `-only-testing:AppPackageTests/BaseSuite/SearchTests`. Все
-  сьюты вложены в `BaseSuite`, поэтому префикс `BaseSuite/` обязателен. Один тест:
-  `'-only-testing:AppPackageTests/BaseSuite/SearchTests/debouncedSearch()'` — со
-  скобками.
-- Без префикса или без скобок xcodebuild не находит ни одного теста и всё равно
-  печатает `** TEST SUCCEEDED **`. Поэтому после **каждого** прогона смотреть
-  `xcrun xcresulttool get test-results summary --path <out>.xcresult` и проверять,
-  что `totalTestCount` больше нуля.
-- Ошибки SourceKit «No such module» — это шум. Верить только сборке.
-- Не запускать xcodebuild параллельно с другим xcodebuild или билдом Xcode на том
-  же DerivedData.
+## Build and tests
+- Open and build `TCAStarter.xcworkspace`, scheme `TCAStarter`. The code lives in
+  `AppPackage/` (a local SPM package). Files are added without editing pbxproj.
+- Tests: `xcodebuild test -workspace TCAStarter.xcworkspace -scheme TCAStarter -destination 'platform=iOS Simulator,name=iPhone 17' -skipMacroValidation -resultBundlePath <out>.xcresult`.
+- One suite: add `-only-testing:AppPackageTests/BaseSuite/SearchTests`. All suites
+  are nested in `BaseSuite`, so the `BaseSuite/` prefix is required. One test:
+  `'-only-testing:AppPackageTests/BaseSuite/SearchTests/debouncedSearch()'` — with
+  the parentheses.
+- Without the prefix or the parentheses xcodebuild finds no tests and still prints
+  `** TEST SUCCEEDED **`. So after **every** run, check
+  `xcrun xcresulttool get test-results summary --path <out>.xcresult` and make
+  sure `totalTestCount` is greater than zero.
+- SourceKit "No such module" errors are noise. Trust only the build.
+- Don't run xcodebuild in parallel with another xcodebuild or an Xcode build on the
+  same DerivedData.
 
-## TCA: редьюсеры и эффекты
-- Имена действий описывают то, что сделал пользователь или что вернулось:
-  `deleteButtonTapped`, `pageResponse`. `Action` не делать `Equatable`. Ответ
-  эффекта — `xxxResponse(Result<_, APIError>)` (`deleteResponse`, `postResponse`),
-  не `TaskResult` и не отдельные `xxxFailed`.
-- Публичный редьюсер: `@Reducer public struct X: Sendable`, у него
-  `public init() {}` и `public var body: some Reducer<State, Action>`. У
-  `Delegate` ставить `@CasePathable`, иначе не работает `receive(\.delegate.x)`.
-- API TCA 2.0-ready: `Scope(\.child, action: \.child)`, `store.scope(\.child, action:)`,
-  `$store.scope(\.$alert, action: \.alert)`. Из вью писать
-  `withAnimation { _ = store.send(...) }` вместо `store.send(_:animation:)`.
-- Если редьюсер поставил флаг (`isLoading`, `isDeleting`), **каждый** путь выхода
-  из `.run` (успех, ошибка, ранний return) обязан отправить действие, которое
-  этот флаг снимет.
-- Отменённый эффект ничего отправить не может. `await store.send(...).finish()`
-  во вью (`.refreshable`) при отмене задачи отменяет и эффект, поэтому вью сама
-  сообщает об отмене (`refreshCancelled`), а редьюсер снимает флаг.
-- Если порядок важен («делегат → тост → dismiss»), всё делается
-  последовательно в **одном** `.run`. `.merge` порядок не гарантирует, а
-  родитель, обнуливший стейт ребёнка, отменит его эффект. Делегат, после
-  которого экран закроют, уходит только из ответа на запрос.
-- Экран закрывает себя сам через `@Dependency(\.dismiss)`. Делегатов
-  `dismissSelf` и per-stack `navPop` в родителе не заводить.
-- Для полей формы использовать `BindingReducer` и `case .binding(\.field)`,
-  обёртки `fieldChanged(String)` не нужны. Холостые перезаписи биндинга гасить
-  shadow-полем (`lastSearchedQuery`). При ошибке shadow-поле **сбрасывать**,
-  иначе тот же запрос уже не повторить.
-- Что показывает экран (лоадер / пусто / ошибка / данные), решает computed-поле
-  стейта (`State.phase`), а не цепочка `if` во вью. Решение принимается по тем
-  же данным, что и в редьюсере (например, по обрезанному запросу): иначе вью и
-  редьюсер разойдутся.
-- Ошибку повторяемой операции (догрузка страницы, поиск) показывать с кнопкой
-  повтора. Автоповтор при стабильной ошибке превращается в карусель запросов.
-- Эффект, который могут запустить повторно (`.task` на каждый показ, «Try
-  again»), делать `.cancellable(id:, cancelInFlight: true)`, иначе ответы придут
-  в произвольном порядке.
-- Повторный старт эффекта защищать флагом стейта. Для разных процессов (polling,
-  refresh, пагинация) заводить разные `CancelID`.
-- Polling: перед записью в `@ObservableState` сравнить новые данные со старыми.
-  Если ничего не поменялось, не писать: каждая запись перерисовывает экран.
-- Долгий эффект, привязанный к экрану (polling):
-  `.task { await store.send(.task).finish() }`. `onDisappear` при pop ненадёжен.
-- Таймауты держать в клиенте, а не в редьюсере: тестовый `ImmediateClock`
-  мгновенно выигрывает гонку.
-- В редьюсере не использовать `@MainActor`-API (Swift 6). Всё, что требует main
-  actor, прятать за `@DependencyClient`.
-- Вызывая метод `@DependencyClient`, указывать метки аргументов
-  (`apiClient.post(id:)`), даже если в типе стоит `_`.
+## TCA: reducers and effects
+- Action names describe what the user did or what came back:
+  `deleteButtonTapped`, `pageResponse`. Don't make `Action` `Equatable`. An effect
+  response is `xxxResponse(Result<_, APIError>)` (`deleteResponse`, `postResponse`),
+  not `TaskResult` and not separate `xxxFailed` cases.
+- A public reducer: `@Reducer public struct X: Sendable` with
+  `public init() {}` and `public var body: some Reducer<State, Action>`. Mark
+  `Delegate` with `@CasePathable`, otherwise `receive(\.delegate.x)` doesn't work.
+- Use the TCA 2.0-ready API: `Scope(\.child, action: \.child)`, `store.scope(\.child, action:)`,
+  `$store.scope(\.$alert, action: \.alert)`. In views write
+  `withAnimation { _ = store.send(...) }` instead of `store.send(_:animation:)`.
+- If a reducer sets a flag (`isLoading`, `isDeleting`), **every** exit path of the
+  `.run` (success, error, early return) must send an action that clears it.
+- A cancelled effect can't send anything. `await store.send(...).finish()` in a
+  view (`.refreshable`) cancels the effect when the task is cancelled, so the view
+  reports the cancellation itself (`refreshCancelled`) and the reducer clears the
+  flag.
+- If order matters ("delegate → toast → dismiss"), do everything sequentially in
+  **one** `.run`. `.merge` doesn't guarantee order, and a parent that nils out a
+  child's state cancels the child's effect. A delegate that leads to the screen
+  being closed is sent only from the response to the request.
+- A screen closes itself through `@Dependency(\.dismiss)`. Don't add `dismissSelf`
+  delegates or per-stack `navPop` actions to the parent.
+- For form fields use `BindingReducer` and `case .binding(\.field)`; wrappers like
+  `fieldChanged(String)` aren't needed. Suppress no-op binding writes with a
+  shadow field (`lastSearchedQuery`). On error **reset** the shadow field,
+  otherwise the same query can never be retried.
+- What the screen shows (loader / empty / error / data) is decided by a computed
+  state property (`State.phase`), not by an `if` chain in the view. The decision
+  uses the same data as the reducer (for example, the trimmed query), otherwise
+  the view and the reducer drift apart.
+- Show the error of a repeatable operation (loading the next page, search) with a
+  retry button. Auto-retry on a persistent error turns into a request carousel.
+- An effect that can be started again (`.task` on every appearance, "Try again")
+  must be `.cancellable(id:, cancelInFlight: true)`, otherwise responses arrive in
+  arbitrary order.
+- Guard a repeated start of an effect with a state flag. Use separate `CancelID`s
+  for separate processes (polling, refresh, pagination).
+- Polling: compare the new data with the old before writing to
+  `@ObservableState`. If nothing changed, don't write: every write re-renders the
+  screen.
+- A long-running effect tied to a screen (polling):
+  `.task { await store.send(.task).finish() }`. `onDisappear` is unreliable on pop.
+- Keep timeouts in the client, not in the reducer: the test `ImmediateClock` wins
+  the race instantly.
+- Don't use `@MainActor` APIs in a reducer (Swift 6). Hide everything that needs
+  the main actor behind a `@DependencyClient`.
+- When calling a `@DependencyClient` method, write the argument labels
+  (`apiClient.post(id:)`), even if the type declares `_`.
 
-## Навигация и делегаты
-- Фича наружу только шлёт делегаты: открыть экран, показать тост, сообщить об
-  удалении. Что с ними делать, решает `AppFeature`.
-- Новый экран в стеке: кейс в `AppPath`, ветка в `AppPathView`, обработка делегатов
-  в блоке «Features Delegates» `AppFeature` (через `pathElementAction`). Копии
-  одного обработчика под каждый таб недопустимы.
-- `state.push(_:)` всегда кладёт экран в стек **активного** таба. Цепочку «сменить
-  таб → запушить» делать синхронной мутацией стейта в одном кейсе.
-- Родитель общается с детьми прямой мутацией их стейта (`state.push`,
-  `State.removePost(id:)`), а не через `.send(.child(...))`: лишний круг действий
-  не нужен. Дочернее действие шлётся, только если ребёнку нужно запустить свой
-  эффект.
-- Снятие экрана со стека отменяет его эффекты. Стек сбрасывать только через
-  `state.popToRoot(_:)`: он не трогает стек, пока экран в нём выполняет запрос,
-  который нельзя терять (`AppPath.State.isDeleting`).
-- Если экран уже закрыл себя через `dismiss()`, родитель не должен ещё раз нилить
-  его стейт, и наоборот. Источник закрытия один.
-- Удаление или изменение сущности на деталке: делегат `didRemove(id)`, после
-  которого `AppFeature` правит все живые экраны во всех стеках на месте, без
-  перезапроса: у каждого экрана свой `State.removePost(id:)`, для стека —
-  `AppPath.State.removePost(id:)`. Списки убирают строку, другие деталки той же
-  сущности показывают заглушку. Экраны в фоновых табах не выдёргиваются из стека.
-- Маппинг «делегат → навигация» живёт в одном месте (`AppFeature.handle`) и
-  описан через фабрики `AppPath.State.post(_:)`/`.tag(_:)`. Экраны с одинаковым
-  набором делегатов используют общий тип (`PostsDelegate`).
+## Navigation and delegates
+- A feature only sends delegates outward: open a screen, show a toast, report a
+  deletion. `AppFeature` decides what to do with them.
+- A new screen in a stack: a case in `AppPath`, a branch in `AppPathView`, delegate
+  handling in the "Features Delegates" block of `AppFeature` (through
+  `pathElementAction`). Copies of one handler per tab are not allowed.
+- `state.push(_:)` always puts the screen on the **active** tab's stack. Do a
+  "switch tab → push" chain as a synchronous state mutation in one case.
+- A parent talks to its children by mutating their state directly (`state.push`,
+  `State.removePost(id:)`), not through `.send(.child(...))`: the extra action
+  round trip isn't needed. Send a child action only when the child has to start
+  its own effect.
+- Removing a screen from the stack cancels its effects. Reset a stack only through
+  `state.popToRoot(_:)`: it leaves the stack alone while a screen in it is running
+  a request that must not be lost (`AppPath.State.isDeleting`).
+- If a screen has already closed itself through `dismiss()`, the parent must not
+  nil out its state again, and vice versa. There is one source of closing.
+- Deleting or changing an entity on a detail screen: a `didRemove(id)` delegate,
+  after which `AppFeature` updates every live screen in every stack in place,
+  without refetching: each screen has its own `State.removePost(id:)`, and the
+  stack has `AppPath.State.removePost(id:)`. Lists drop the row; other detail
+  screens of the same entity show a placeholder. Screens in background tabs are
+  not pulled out of the stack.
+- The "delegate → navigation" mapping lives in one place (`AppFeature.handle`) and
+  is expressed through the factories `AppPath.State.post(_:)`/`.tag(_:)`. Screens
+  with the same set of delegates share one type (`PostsDelegate`).
 
-## Тосты и ошибки
-- Показывать только через единый канал: `.delegate(.showToast(...))` → `AppFeature`.
-  Локальных попапов и оверлеев не делать.
-- Общая ошибка задаётся только через `ToastMessage.genericError`,
-  `ToastMessage(apiError)` или `TextState(apiError)`. Свои тексты для
-  «что-то пошло не так» не придумывать.
-- Хаптику дёргать только через `@Dependency(\.haptic)`. `UIFeedbackGenerator` в
-  коде не вызывать.
+## Toasts and errors
+- Show them only through the single channel: `.delegate(.showToast(...))` → `AppFeature`.
+  No local popups or overlays.
+- The generic error is set only through `ToastMessage.genericError`,
+  `ToastMessage(apiError)` or `TextState(apiError)`. Don't invent your own
+  "something went wrong" texts.
+- Trigger haptics only through `@Dependency(\.haptic)`. Don't call
+  `UIFeedbackGenerator` in the code.
 
-## Сеть и модели
-- Один метод `APIClient` на эндпоинт, `Endpoint` задаётся как `static func`.
-  Токены и заголовки живут только в `Transport`.
-- Ответ `{"data": T}` разбирать через `DataContainer<T>`. Свой envelope оправдан,
-  только если рядом с `data` лежат нужные поля (пагинация, meta).
-- Данные из сети складывать через `IdentifiedArray(fromAPI:)` и `appendPage`.
-  `init(uniqueElements:)` падает на дубликатах.
-- Модели делать `Codable, Equatable, Identifiable, Sendable`. `Equatable`
-  синтезированный, по всем полям: `==` только по `id` глушит перерисовку строк.
-- Поле картинки называть `imageURL`, реальный ключ бэка указывать в `CodingKeys`.
-- Offset пагинации брать из ответа (`nextSkip`), а не из `posts.count`.
+## Networking and models
+- One `APIClient` method per endpoint; an `Endpoint` is declared as a `static func`.
+  Tokens and headers live only in `Transport`.
+- Decode a `{"data": T}` response through `DataContainer<T>`. A custom envelope is
+  justified only when needed fields sit next to `data` (pagination, meta).
+- Store network data through `IdentifiedArray(fromAPI:)` and `appendPage`.
+  `init(uniqueElements:)` crashes on duplicates.
+- Models are `Codable, Equatable, Identifiable, Sendable`. `Equatable` is
+  synthesized, over all fields: an `==` by `id` only suppresses row re-rendering.
+- Name an image field `imageURL` and put the real backend key in `CodingKeys`.
+- Take the pagination offset from the response (`nextSkip`), not from `posts.count`.
 
-## SwiftUI: если state верный, а UI нет
-Когда отладчик показывает правильный стейт, а экран не тот, редьюсер и бэк не
-трогать. Проблема почти всегда в render-слое:
-- `ForEach` в соседних секциях с пересекающимися `Int`-id: дать id с
-  префиксом-namespace (`"member-\(id)"`);
-- identity строк брать по содержимому (`id: \.id`), а не по индексу;
-- пагинируемый список держать только в `List`, чтобы он виртуализировался.
-  Внутри `ScrollView`/`LazyVStack` он догрузит все страницы разом;
-- строка списка не должна быть `Button` с кнопками внутри label (VoiceOver их не
-  видит): используйте `PostListRow` (тап по строке + кнопки-чипы +
-  accessibility-действия);
-- догрузку запускать через `.task(id: store.isLoadingPage)` на строке-лоадере: не
-  через `onAppear` (если лоадер остался видимым, он больше не придёт) и не по
-  `posts.count` (после refresh число постов может не измениться);
-- `.refreshable` работает только на прокручиваемом контейнере: пустое состояние
-  оборачивать в `ScrollView` + `.containerRelativeFrame(.vertical)`;
-- кнопки внутри строки `List` делать с `.buttonStyle(.borderless)`, иначе тап
-  срабатывает на всю строку;
-- в `onGeometryChange` отправлять `Bool`-порог, а не сырой offset, иначе
-  `store.send` уйдёт на каждый layout-pass;
-- стеки не вкладывать глубже 2–3 уровней в ленивых контейнерах, карусели не класть
-  в `LazyVStack`: `sizeThatFits` взрывается;
-- обводку скруглённой фигуры делать через `.strokeBorder`, а не `.stroke`: клип
-  срезает половину обводки;
-- размеры экрана брать через `onGeometryChange`/`GeometryReader`, а не из
-  `UIScreen.main.bounds` (ломается Split View);
-- на экранах с полями ставить `.scrollDismissesKeyboard(.interactively)` и
+## SwiftUI: when the state is right but the UI is not
+When the debugger shows the correct state but the screen is wrong, leave the
+reducer and the backend alone. The problem is almost always in the render layer:
+- `ForEach` in adjacent sections with overlapping `Int` ids: give the ids a
+  namespace prefix (`"member-\(id)"`);
+- take row identity from the content (`id: \.id`), not from the index;
+- keep a paginated list only in a `List` so that it is virtualized. Inside a
+  `ScrollView`/`LazyVStack` it loads all pages at once;
+- a list row must not be a `Button` with buttons inside its label (VoiceOver can't
+  see them): use `PostListRow` (row tap + chip buttons + accessibility actions);
+- start loading the next page through `.task(id: store.isLoadingPage)` on the
+  loader row: not through `onAppear` (if the loader stays visible, it never fires
+  again) and not by `posts.count` (after a refresh the post count may not change);
+- `.refreshable` works only on a scrollable container: wrap the empty state in a
+  `ScrollView` + `.containerRelativeFrame(.vertical)`;
+- give buttons inside a `List` row `.buttonStyle(.borderless)`, otherwise a tap
+  fires for the whole row;
+- in `onGeometryChange` send a `Bool` threshold, not the raw offset, otherwise
+  `store.send` fires on every layout pass;
+- don't nest stacks deeper than 2–3 levels in lazy containers, and don't put
+  carousels in a `LazyVStack`: `sizeThatFits` explodes;
+- stroke a rounded shape with `.strokeBorder`, not `.stroke`: the clip cuts off
+  half of the stroke;
+- take screen sizes from `onGeometryChange`/`GeometryReader`, not from
+  `UIScreen.main.bounds` (it breaks in Split View);
+- on screens with text fields add `.scrollDismissesKeyboard(.interactively)` and
   `.dismissKeyboardOnTap()`.
 
-## Тесты
-- Каждый сьют пишется как `extension BaseSuite { @MainActor @Suite struct XxxTests { … } }`.
-- Сеть мокать явно в каждом тесте (`$0.apiClient.x = { … }`). Незаданный метод
-  упадёт как `unimplemented`, и это правильно.
-- Для флагов в моках использовать `LockIsolated`. `@Shared` выставлять до создания
-  `TestStore`, `defaultAppStorage` не трогать.
-- Debounce и таймеры проверять через `TestClock` + `advance`.
-- `TestStore` всегда исчерпывающий, `exhaustivity = .off` не использовать: если
-  часть стейта «не про этот тест», задать её в начальном стейте.
-- Повторяющиеся id в тесте выносить в константу (`let postID = 7`). Значения
-  сравнивать через `expectNoDifference`, мутации вне `TestStore` — через
-  `expectDifference`; «ничего не изменилось» — копия + `expectNoDifference`.
-  `#expect` оставлять для скаляров и флагов.
-- Для `Result<Void, _>` писать `receive(\.xxxResponse)`: `receive(\.xxxResponse.success)`
-  роняет компилятор.
-- На каждый исправленный баг писать регресс-тест, отдельно на корень и на симптом.
-- После фичи: юнит-тесты, `TestCases/<feature>.md` и прогон на симуляторе.
+## Tests
+- Every suite is written as `extension BaseSuite { @MainActor @Suite struct XxxTests { … } }`.
+- Mock the network explicitly in every test (`$0.apiClient.x = { … }`). A method
+  that isn't set fails as `unimplemented`, and that is correct.
+- Use `LockIsolated` for flags in mocks. Set `@Shared` before creating the
+  `TestStore`; don't touch `defaultAppStorage`.
+- Test debounce and timers through `TestClock` + `advance`.
+- `TestStore` is always exhaustive; don't use `exhaustivity = .off`: if part of
+  the state "isn't about this test", set it in the initial state.
+- Move repeated ids in a test into a constant (`let postID = 7`). Compare values
+  with `expectNoDifference`, mutations outside `TestStore` with
+  `expectDifference`; "nothing changed" is a copy + `expectNoDifference`.
+  Keep `#expect` for scalars and flags.
+- For `Result<Void, _>` write `receive(\.xxxResponse)`: `receive(\.xxxResponse.success)`
+  crashes the compiler.
+- Write a regression test for every fixed bug, separately for the root cause and
+  for the symptom.
+- After a feature: unit tests, `TestCases/<feature>.md` and a run on the simulator.
